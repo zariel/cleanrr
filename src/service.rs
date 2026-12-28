@@ -316,11 +316,9 @@ fn can_age_from_observation(item: &QueueItem) -> bool {
         && item.tracked_download_status.as_deref() == Some("warning")
 }
 
-pub(crate) fn candidate_key(item: &QueueItem) -> String {
-    item.download_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-        .map(|id| format!("download:{}", id.to_ascii_lowercase()))
+fn candidate_key(item: &QueueItem) -> String {
+    item.download_key()
+        .map(|key| format!("download:{key}"))
         .unwrap_or_else(|| format!("queue:{}", item.id))
 }
 

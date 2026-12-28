@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 
-use crate::{arr::QueueItem, service::candidate_key};
+use crate::arr::QueueItem;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum MediaKey {
@@ -17,9 +17,9 @@ enum MediaKey {
 /// A download that covers several episodes is one source: it stays while it
 /// is the best source for any of them, and it is removed only as a whole.
 pub fn superseded(items: &[QueueItem]) -> HashMap<usize, usize> {
-    let sources: Vec<String> = items.iter().map(candidate_key).collect();
+    let sources: Vec<Option<String>> = items.iter().map(QueueItem::download_key).collect();
 
-    let mut source_media: HashMap<&str, HashSet<MediaKey>> = HashMap::new();
+    let mut source_media: HashMap<Option<&str>, HashSet<MediaKey>> = HashMap::new();
     let mut groups: BTreeMap<MediaKey, Vec<usize>> = BTreeMap::new();
     for (index, item) in items.iter().enumerate() {
         if !is_healthy_download(item) {
@@ -30,11 +30,11 @@ pub fn superseded(items: &[QueueItem]) -> HashMap<usize, usize> {
             groups.entry(key).or_default().push(index);
         }
         source_media
-            .entry(sources[index].as_str())
+            .entry(sources[index].as_deref())
             .or_default()
             .extend(keys);
     }
-    let is_pack = |index: usize| source_media[sources[index].as_str()].len() > 1;
+    let is_pack = |index: usize| source_media[&sources[index].as_deref()].len() > 1;
 
     let mut kept_sources = HashSet::new();
     let mut decisions = Vec::new();
@@ -48,14 +48,14 @@ pub fn superseded(items: &[QueueItem]) -> HashMap<usize, usize> {
         }) else {
             continue;
         };
-        kept_sources.insert(sources[keep].as_str());
+        kept_sources.insert(sources[keep].as_deref());
         decisions.push((rows, keep));
     }
 
     let mut superseded = HashMap::new();
     for (rows, keep) in decisions {
         for &index in rows {
-            if !kept_sources.contains(sources[index].as_str()) {
+            if !kept_sources.contains(&sources[index].as_deref()) {
                 superseded.entry(index).or_insert(keep);
             }
         }
@@ -67,7 +67,7 @@ pub fn superseded(items: &[QueueItem]) -> HashMap<usize, usize> {
 // needs Arr or the user to act. Such rows must neither replace a download
 // nor be removed as a duplicate.
 fn is_healthy_download(item: &QueueItem) -> bool {
-    item.download_id.as_deref().is_some_and(|id| !id.is_empty())
+    item.download_key().is_some()
         && item.tracked_download_status.as_deref() == Some("ok")
         && matches!(
             item.status.as_deref(),
@@ -376,6 +376,24 @@ mod tests {
             pending.download_id = None;
             pending.tracked_download_status = None;
             let items = [pending, v5(2, "a", &[101], 1080)];
+            assert!(removed_ids(&items).is_empty(), "{resolution}");
+        }
+    }
+
+    #[test]
+    fn pack_rows_match_when_download_ids_differ_in_case() {
+        let items = [
+            v3(1, "PACK", 101, 720),
+            v3(2, "pack", 102, 720),
+            v3(3, "single", 101, 1080),
+        ];
+        assert!(removed_ids(&items).is_empty());
+    }
+
+    #[test]
+    fn rows_with_an_empty_download_id_neither_replace_nor_get_removed() {
+        for resolution in [720, 2160] {
+            let items = [v5(1, "", &[101], resolution), v5(2, "a", &[101], 1080)];
             assert!(removed_ids(&items).is_empty(), "{resolution}");
         }
     }

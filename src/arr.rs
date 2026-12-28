@@ -47,6 +47,18 @@ pub struct QueueItem {
     pub custom_format_score: Option<i32>,
 }
 
+impl QueueItem {
+    /// Identifies the download behind this row, or `None` if Arr has not
+    /// started one. Every row of a pack has the same key. Download IDs that
+    /// differ only in case identify the same download.
+    pub(crate) fn download_key(&self) -> Option<String> {
+        self.download_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(str::to_ascii_lowercase)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct QueueStatusMessage {
     #[serde(default)]

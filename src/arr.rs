@@ -1,7 +1,7 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use thiserror::Error;
 use tokio::sync::OnceCell;
@@ -156,21 +156,27 @@ impl ArrClient {
         })
     }
 
+    /// Sends an authenticated request. The caller interprets the status,
+    /// because its meaning depends on the operation.
+    async fn send(
+        &self,
+        operation: &'static str,
+        request: RequestBuilder,
+    ) -> Result<Response, ArrError> {
+        request
+            .header("X-Api-Key", &self.api_key)
+            .send()
+            .await
+            .map_err(|source| ArrError::Request { operation, source })
+    }
+
     async fn api_base_url(&self) -> Result<&Url, ArrError> {
         // Queue IDs differ between API versions. Keep reads and removals on
         // the same API for the lifetime of this client.
         self.api_base_url
             .get_or_try_init(|| async {
-                let response = self
-                    .client
-                    .get(self.base_url.join("api")?)
-                    .header("X-Api-Key", &self.api_key)
-                    .send()
-                    .await
-                    .map_err(|source| ArrError::Request {
-                        operation: "fetch API version",
-                        source,
-                    })?;
+                let request = self.client.get(self.base_url.join("api")?);
+                let response = self.send("fetch API version", request).await?;
 
                 if !response.status().is_success() {
                     return Err(http_error("fetch API version", response).await);
@@ -196,22 +202,13 @@ impl ArrClient {
         let mut seen_ids = HashSet::new();
 
         loop {
-            let response = self
-                .client
-                .get(url.clone())
-                .header("X-Api-Key", &self.api_key)
-                .query(&[
-                    ("page", page_number.to_string()),
-                    ("pageSize", PAGE_SIZE.to_string()),
-                    ("sortKey", "added".to_owned()),
-                    ("sortDirection", "ascending".to_owned()),
-                ])
-                .send()
-                .await
-                .map_err(|source| ArrError::Request {
-                    operation: "fetch queue",
-                    source,
-                })?;
+            let request = self.client.get(url.clone()).query(&[
+                ("page", page_number.to_string()),
+                ("pageSize", PAGE_SIZE.to_string()),
+                ("sortKey", "added".to_owned()),
+                ("sortDirection", "ascending".to_owned()),
+            ]);
+            let response = self.send("fetch queue", request).await?;
 
             if !response.status().is_success() {
                 return Err(http_error("fetch queue", response).await);
@@ -254,10 +251,9 @@ impl ArrClient {
         // Newer Sonarr v5 builds require removalMethod and blocklistMethod.
         // Older builds ignore them and default removeFromClient to true, so
         // the legacy flags must still be sent.
-        let response = self
+        let request = self
             .client
             .delete(url)
-            .header("X-Api-Key", &self.api_key)
             .query(&[
                 ("removeFromClient", remove_from_client),
                 ("blocklist", false),
@@ -267,13 +263,8 @@ impl ArrClient {
             .query(&[
                 ("removalMethod", removal_method),
                 ("blocklistMethod", "doNotBlocklist"),
-            ])
-            .send()
-            .await
-            .map_err(|source| ArrError::Request {
-                operation: "delete queue item",
-                source,
-            })?;
+            ]);
+        let response = self.send("delete queue item", request).await?;
 
         match response.status() {
             status if status.is_success() => Ok(DeleteOutcome::Removed),
@@ -283,7 +274,7 @@ impl ArrClient {
     }
 }
 
-async fn http_error(operation: &'static str, response: reqwest::Response) -> ArrError {
+async fn http_error(operation: &'static str, response: Response) -> ArrError {
     let status = response.status();
     let body = response
         .text()

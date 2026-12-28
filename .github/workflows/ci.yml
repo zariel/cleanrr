@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - "**"
+      # Release Please branches already get CI through pull_request.
+      - "!release-please--branches--**"
     tags:
       - "v*"
   pull_request:

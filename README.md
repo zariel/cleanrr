@@ -150,12 +150,16 @@ cargo run --release
 Published images use `ghcr.io/zariel/cleanrr`. Run one with a read-only config
 mount:
 
+<!-- x-release-please-start-version -->
+
 ```console
 docker run --rm -p 8080:8080 \
   -v "$PWD/cleanrr.toml:/config/cleanrr.toml:ro" \
   -e CLEANRR_CONFIG=/config/cleanrr.toml \
   ghcr.io/zariel/cleanrr:v0.3.0
 ```
+
+<!-- x-release-please-end -->
 
 The image runs as an unprivileged user (UID/GID `65532`) and handles SIGTERM
 as a graceful shutdown request. On shutdown, readiness fails immediately,

@@ -72,18 +72,15 @@ impl From<figment::Error> for ConfigError {
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
-        let path = env::var_os("CLEANRR_CONFIG")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_CONFIG_PATH));
-        Self::load_from(path)
-    }
-
-    pub fn load_from(path: PathBuf) -> Result<Self, ConfigError> {
+        let (path, required) = match env::var_os("CLEANRR_CONFIG") {
+            Some(path) => (PathBuf::from(path), true),
+            None => (PathBuf::from(DEFAULT_CONFIG_PATH), false),
+        };
         let mut figment = Figment::from(Serialized::defaults(Self::default()));
 
         if path.exists() {
             figment = figment.merge(Toml::file(path));
-        } else if env::var_os("CLEANRR_CONFIG").is_some() {
+        } else if required {
             return Err(ConfigError::Invalid(format!(
                 "CLEANRR_CONFIG points to missing file {}",
                 path.display()
@@ -258,8 +255,7 @@ mod tests {
             jail.set_env("CLEANRR_SERVERS__MOVIES__URL", "http://radarr:7878");
             jail.set_env("CLEANRR_SERVERS__MOVIES__API_KEY", "secret");
 
-            let config = Config::load_from(PathBuf::from("cleanrr.toml"))
-                .map_err(|error| error.to_string())?;
+            let config = Config::load().map_err(|error| error.to_string())?;
 
             assert!(config.dry_run);
             assert_eq!(config.servers.len(), 1);
@@ -275,8 +271,33 @@ mod tests {
             jail.set_env("CLEANRR_SERVERS__MOVIES__URL", "http://radarr:7878");
             jail.set_env("CLEANRR_SERVERS__MOVIES__API_KEY", "secret");
 
-            let result = Config::load_from(PathBuf::from("cleanrr.toml"));
+            let result = Config::load();
             assert!(result.is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    #[allow(clippy::result_large_err)] // Jail::expect_with returns figment::Error
+    fn selected_config_file_must_exist() {
+        figment::Jail::expect_with(|jail| {
+            // The default file and the environment are each a complete
+            // configuration, so only the missing file can cause the error.
+            let servers = r#"
+                [servers.movies]
+                url = "http://radarr:7878"
+                api_key = "secret"
+            "#;
+            jail.create_file("cleanrr.toml", servers)?;
+            jail.set_env("CLEANRR_SERVERS__MOVIES__URL", "http://radarr:7878");
+            jail.set_env("CLEANRR_SERVERS__MOVIES__API_KEY", "secret");
+            jail.set_env("CLEANRR_CONFIG", "selected.toml");
+
+            let error = Config::load().unwrap_err().to_string();
+            assert!(error.contains("selected.toml"), "{error}");
+
+            jail.create_file("selected.toml", &format!("dry_run = true\n{servers}"))?;
+            assert!(Config::load().unwrap().dry_run);
             Ok(())
         });
     }

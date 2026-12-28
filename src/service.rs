@@ -172,12 +172,15 @@ pub async fn run_cleaner(
                 };
                 match result {
                     Ok(()) => {
-                        metrics.record_poll(&name, "success", started.elapsed());
-                        metrics.record_poll_success(&name, Utc::now().timestamp());
+                        metrics.record_poll_success(
+                            &name,
+                            started.elapsed(),
+                            Utc::now().timestamp(),
+                        );
                     }
                     Err(error) => {
                         candidate_tracker.clear();
-                        metrics.record_poll(&name, "error", started.elapsed());
+                        metrics.record_poll_error(&name, started.elapsed());
                         error!(
                             server = %name,
                             error = %format_error_chain(&error),

@@ -83,19 +83,24 @@ impl Metrics {
         }
     }
 
-    pub fn record_poll(&self, server: &str, result: &str, duration: Duration) {
+    pub fn record_poll_success(&self, server: &str, duration: Duration, timestamp: i64) {
+        self.record_poll(server, "success", duration);
+        self.last_success
+            .get_or_create(&server_labels(server))
+            .set(timestamp);
+    }
+
+    pub fn record_poll_error(&self, server: &str, duration: Duration) {
+        self.record_poll(server, "error", duration);
+    }
+
+    fn record_poll(&self, server: &str, result: &str, duration: Duration) {
         self.polls
             .get_or_create(&result_labels(server, result))
             .inc();
         self.poll_duration
             .get_or_create(&server_labels(server))
             .observe(duration.as_secs_f64());
-    }
-
-    pub fn record_poll_success(&self, server: &str, timestamp: i64) {
-        self.last_success
-            .get_or_create(&server_labels(server))
-            .set(timestamp);
     }
 
     pub fn add_queue_items(&self, server: &str, count: usize) {
@@ -149,16 +154,35 @@ mod tests {
     #[test]
     fn exposes_prometheus_metrics() {
         let metrics = Metrics::new();
-        metrics.record_poll("movies", "success", Duration::from_millis(10));
         metrics.add_queue_items("movies", 3);
         metrics.add_matches("movies", 1);
         metrics.record_removal("movies", "removed");
-        metrics.record_poll_success("movies", 123);
+        metrics.record_poll_success("movies", Duration::from_millis(10), 123);
 
         let output = metrics.encode().unwrap();
         assert!(output.contains("cleanrr_polls_total"));
         assert!(output.contains("server=\"movies\""));
         assert!(!output.contains("kind="));
         assert!(output.contains("cleanrr_last_success_unixtime"));
+    }
+
+    #[test]
+    fn only_a_successful_poll_updates_the_last_success_time() {
+        let metrics = Metrics::new();
+        metrics.record_poll_success("movies", Duration::from_millis(10), 123);
+        metrics.record_poll_error("movies", Duration::from_millis(10));
+        metrics.record_poll_error("tv", Duration::from_millis(10));
+
+        let output = metrics.encode().unwrap();
+        for line in [
+            "cleanrr_polls_total{server=\"movies\",result=\"success\"} 1",
+            "cleanrr_polls_total{server=\"movies\",result=\"error\"} 1",
+            "cleanrr_polls_total{server=\"tv\",result=\"error\"} 1",
+            "cleanrr_poll_duration_seconds_count{server=\"movies\"} 2",
+            "cleanrr_last_success_unixtime{server=\"movies\"} 123",
+        ] {
+            assert!(output.lines().any(|found| found == line), "{line}");
+        }
+        assert!(!output.contains("cleanrr_last_success_unixtime{server=\"tv\"}"));
     }
 }
